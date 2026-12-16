@@ -1,0 +1,9 @@
+s = serialport("COM8", 115200);  % your Bluetooth COM port
+configureTerminator(s, "LF");
+flush(s);
+
+while true
+    line = readline(s);
+    if isempty(line), continue, end
+    temps = str2double(split(strtrim(line), ","))'
+end
