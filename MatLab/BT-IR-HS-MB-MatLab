@@ -1,0 +1,455 @@
+%%
+%% SHT31 + Mass Balance + IR Sensor + Bluetooth Thermistor Serial Reader
+close all;
+clear;
+clc;
+%% Serial
+%Change this based on the coms that are needed
+% COM4 = Mass balance
+% COM5 = Room temperature/humidity sensor
+% COM6 = Inside chamber temperature/humidity sensor
+% COM7 = IR sensor
+% COM8 = ESP32 thermistors (Bluetooth)
+port4 = "COM4";
+port5 = "COM5";
+port6 = "COM6";
+port7 = "COM7";
+port8 = "COM8";
+%Every sensor usually uses a baud rate of 9600, if a sensor using a
+%different rate then make a new variable
+baudRate = 9600;
+baudRateBT = 115200;
+% Number of comma separated temperatures the ESP32 sends on each line
+nTherm = 4;
+% Test number
+% Change this for each new experiment
+testNumber = 3;
+% Folder where CSV files will be saved
+% Use the current Windows user's Desktop
+directory_samples = fullfile( ...
+    getenv('USERPROFILE'), ...
+    'Desktop', ...
+    'samples');
+% Make sure the samples directory exists
+if ~isfolder(directory_samples)
+    mkdir(directory_samples);
+end
+%% CSV columns
+% Defined once and used for the MATLAB table, the CSV header, and
+% every new row, so they can never get out of sync.
+% The IR sensor sends the ambient temperature first, then the object temperature.
+thermNames = cellstr(compose('Therm%d_C', 1:nTherm));
+varNames = [{'Time_s','Mass_g', ...
+    'Temp5_C','Humidity5_percent', ...
+    'Temp6_C','Humidity6_percent', ...
+    'IRAmbientTemp7_C','IRObjectTemp7_C'}, ...
+    thermNames];
+nVars = numel(varNames);
+%% CSV file
+% One CSV file per test
+dataFile = fullfile(directory_samples, ...
+    sprintf('Test%d.csv', testNumber));
+% needHeader stays true until the header (or the first row) is written
+needHeader = true;
+% Check if file already exists
+if isfile(dataFile)
+    warning("Data file already exists: %s", dataFile);
+    % NOTE:
+    % The program will APPEND to this file.
+    % Change testNumber if you want a new file.
+    %
+    % Safety check: an older file with different columns or column
+    % names would end up with rows under the wrong header.
+    fid = fopen(dataFile, 'r');
+    firstLine = fgetl(fid);
+    fclose(fid);
+    if ischar(firstLine)
+        needHeader = false; % file already has a header
+        if ~strcmp(strtrim(firstLine), strjoin(varNames, ','))
+            error("Existing file %s has a different header than " + ...
+                "this script writes. Change testNumber.", dataFile);
+        end
+    end
+end
+%% Serial connections
+disp("Connecting to serial devices...");
+MB4 = serialport(port4, baudRate);
+arduino5 = serialport(port5, baudRate);
+arduino6 = serialport(port6, baudRate);
+% IR sensor (ambient temp, then object temp)
+IR7 = serialport(port7, baudRate);
+% ESP32 thermistors over Bluetooth
+BT8 = serialport(port8, baudRateBT);
+configureTerminator(BT8, "LF");
+% Clear any old data
+flush(MB4);
+flush(arduino5);
+flush(arduino6);
+flush(IR7);
+flush(BT8);
+% Give Arduinos/sensors time to start
+pause(2);
+% Clear any startup data
+flush(MB4);
+flush(arduino5);
+flush(arduino6);
+flush(IR7);
+flush(BT8);
+% Throw away the first Bluetooth line, which may be cut off by the flush
+readline(BT8);
+disp("Serial connections established.");
+%% Data table
+% Keep a copy of all collected data in MATLAB memory
+dataTable = table('Size', [0 nVars], ...
+    'VariableTypes', repmat({'double'}, 1, nVars), ...
+    'VariableNames', varNames);
+%% Figures
+% Layout (5 rows x 2 columns):
+% Row 1: Mass (full width)
+% Row 2: Room temp | Room humidity (COM5)
+% Row 3: Chamber temp | Chamber humidity (COM6)
+% Row 4: IR ambient temp | IR object temp (COM7)
+% Row 5: Thermistors (full width, COM8)
+fig = figure('Name', 'SHT31 + Mass Balance + IR + Thermistor Data', ...
+    'NumberTitle', 'off', ...
+    'Units', 'normalized', ...
+    'Position', [0.1 0.05 0.8 0.88]);
+% Mass
+axMass = subplot(5,2,[1 2]);
+massPlot4 = plot(axMass, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axMass, 'on');
+xlabel(axMass, "Time (s)");
+ylabel(axMass, "Mass (g)");
+title(axMass, "Mass Balance");
+% Temp sensor 5
+axTemp5 = subplot(5,2,3);
+tempPlot5 = plot(axTemp5, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axTemp5, 'on');
+xlabel(axTemp5, "Time (s)");
+ylabel(axTemp5, "Temperature (°C)");
+title(axTemp5, "SHT31 Temperature - COM5");
+% Humidity sensor 5
+axHumidity5 = subplot(5,2,4);
+humidityPlot5 = plot(axHumidity5, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axHumidity5, 'on');
+xlabel(axHumidity5, "Time (s)");
+ylabel(axHumidity5, "Humidity (%)");
+title(axHumidity5, "SHT31 Humidity - COM5");
+% Temp sensor 6
+axTemp6 = subplot(5,2,5);
+tempPlot6 = plot(axTemp6, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axTemp6, 'on');
+xlabel(axTemp6, "Time (s)");
+ylabel(axTemp6, "Temperature (°C)");
+title(axTemp6, "SHT31 Temperature - COM6");
+% Humidity sensor 6
+axHumidity6 = subplot(5,2,6);
+humidityPlot6 = plot(axHumidity6, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axHumidity6, 'on');
+xlabel(axHumidity6, "Time (s)");
+ylabel(axHumidity6, "Humidity (%)");
+title(axHumidity6, "SHT31 Humidity - COM6");
+% IR sensor 7 - temperature
+axIRAmbientTemp7 = subplot(5,2,7);
+irAmbientTempPlot7 = plot(axIRAmbientTemp7, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axIRAmbientTemp7, 'on');
+xlabel(axIRAmbientTemp7, "Time (s)");
+ylabel(axIRAmbientTemp7, "Ambient Temperature (°C)");
+title(axIRAmbientTemp7, "IR Temperature Ambient - COM7");
+% IR sensor 7 - second value
+axIRObjectTemp7 = subplot(5,2,8);
+irObjectTempPlot7 = plot(axIRObjectTemp7, NaN, NaN, '-o', ...
+    'MarkerSize', 4);
+grid(axIRObjectTemp7, 'on');
+xlabel(axIRObjectTemp7, "Time (s)");
+ylabel(axIRObjectTemp7, "Object Temperature (°C)");
+title(axIRObjectTemp7, "IR Temperature Object - COM7");
+% Thermistors - one line each
+axTherm8 = subplot(5,2,[9 10]);
+hold(axTherm8, 'on');
+thermPlot8 = gobjects(1, nTherm);
+for k = 1:nTherm
+    thermPlot8(k) = plot(axTherm8, NaN, NaN, '-o', ...
+        'MarkerSize', 4, ...
+        'DisplayName', sprintf('Thermistor %d', k));
+end
+grid(axTherm8, 'on');
+xlabel(axTherm8, "Time (s)");
+ylabel(axTherm8, "Temperature (°C)");
+title(axTherm8, "Thermistor Temperatures - COM8");
+legend(axTherm8, 'Location', 'best');
+%% Data tips
+dcm = datacursormode(fig);
+dcm.Enable = 'on';
+dcm.SnapToDataVertex = 'on';
+dcm.UpdateFcn = @dataTipText;
+%% Data arrays
+timeData = [];
+MassData4 = [];
+tempData5 = [];
+humidityData5 = [];
+tempData6 = [];
+humidityData6 = [];
+irAmbientTempData7 = [];
+irObjectTempData7 = [];
+thermData8 = zeros(0, nTherm); % one column per thermistor
+%% Timer
+startTime = datetime("now");
+%% Last measurements
+% These hold the most recent valid measurement
+% from each sensor.
+Mass4 = NaN;
+temperature5 = NaN;
+humidity5 = NaN;
+temperature6 = NaN;
+humidity6 = NaN;
+irAmbientTemp7 = NaN;
+irObjectTemp7 = NaN;
+therm8 = NaN(1, nTherm);
+%% Reading timer
+% Used to save one row every 1 second
+lastReadingTime = -1;
+%% Main loop
+while isvalid(fig)
+    %% Mass balance
+    if MB4.NumBytesAvailable > 0
+        try
+            % Read one complete line from COM4
+            data4 = readline(MB4);
+            % Display exactly what the mass balance sent
+            disp("Mass balance: " + data4);
+            % Find the number in the line
+            numberString = regexp(data4, ...
+                '[-+]?\s*\d+\.\d+', 'match', 'once');
+            if ~isempty(numberString)
+                % Remove spaces
+                numberString = strrep(numberString, ' ', '');
+                % Convert string to number
+                Mass4 = str2double(numberString);
+            end
+        catch ME
+            warning("Could not read mass balance: %s", ...
+                ME.message);
+        end
+    end
+    %% Sensor 5
+    if arduino5.NumBytesAvailable > 0
+        try
+            data5 = readline(arduino5);
+            values5 = sscanf(data5, "%f,%f");
+            if length(values5) >= 2
+                temperature5 = values5(1);
+                humidity5 = values5(2);
+            end
+        catch ME
+            warning("Could not read COM5: %s", ...
+                ME.message);
+        end
+    end
+    %% Sensor 6
+    if arduino6.NumBytesAvailable > 0
+        try
+            data6 = readline(arduino6);
+            values6 = sscanf(data6, "%f,%f");
+            if length(values6) >= 2
+                temperature6 = values6(1);
+                humidity6 = values6(2);
+            end
+        catch ME
+            warning("Could not read COM6: %s", ...
+                ME.message);
+        end
+    end
+    %% IR sensor 7
+    if IR7.NumBytesAvailable > 0
+        try
+            data7 = readline(IR7);
+            values7 = sscanf(data7, "%f,%f");
+            if length(values7) >= 2
+                irAmbientTemp7 = values7(1);
+                irObjectTemp7 = values7(2);
+            end
+        catch ME
+            warning("Could not read COM7: %s", ...
+                ME.message);
+        end
+    end
+    %% Thermistors (Bluetooth, COM8)
+    % Read the waiting lines and keep the newest one, so the values do not
+    % lag behind if the ESP32 sends faster than this loop runs
+    linesRead = 0;
+    while BT8.NumBytesAvailable > 0 && linesRead < 50
+        try
+            data8 = readline(BT8);
+            if ~isempty(data8)
+                values8 = str2double(split(strtrim(data8), ","))';
+                if numel(values8) ~= nTherm
+                    warning("COM8 sent %d value(s), expected %d: %s", ...
+                        numel(values8), nTherm, data8);
+                elseif any(~isnan(values8))
+                    therm8 = values8;
+                end
+            end
+        catch ME
+            warning("Could not read COM8: %s", ...
+                ME.message);
+        end
+        linesRead = linesRead + 1;
+    end
+    %% Time
+    elapsedTime = seconds( ...
+        datetime("now") - startTime);
+    %% Store data
+    % Only store a measurement once all five devices
+    % have provided at least one valid measurement.
+    if ~isnan(Mass4) && ...
+            ~isnan(temperature5) && ...
+            ~isnan(humidity5) && ...
+            ~isnan(temperature6) && ...
+            ~isnan(humidity6) && ...
+            ~isnan(irAmbientTemp7) && ...
+            ~isnan(irObjectTemp7) && ...
+            any(~isnan(therm8))
+        % Only save one reading every 1 second
+        if elapsedTime - lastReadingTime >= 1
+            lastReadingTime = elapsedTime;
+            %% Store data in arrays
+            timeData(end+1) = elapsedTime;
+            MassData4(end+1) = Mass4;
+            tempData5(end+1) = temperature5;
+            humidityData5(end+1) = humidity5;
+            tempData6(end+1) = temperature6;
+            humidityData6(end+1) = humidity6;
+            irAmbientTempData7(end+1) = irAmbientTemp7;
+            irObjectTempData7(end+1) = irObjectTemp7;
+            thermData8(end+1,:) = therm8;
+            %% Update plots
+            set(massPlot4, ...
+                'XData', timeData, ...
+                'YData', MassData4);
+            set(tempPlot5, ...
+                'XData', timeData, ...
+                'YData', tempData5);
+            set(humidityPlot5, ...
+                'XData', timeData, ...
+                'YData', humidityData5);
+            set(tempPlot6, ...
+                'XData', timeData, ...
+                'YData', tempData6);
+            set(humidityPlot6, ...
+                'XData', timeData, ...
+                'YData', humidityData6);
+            set(irAmbientTempPlot7, ...
+                'XData', timeData, ...
+                'YData', irAmbientTempData7);
+            set(irObjectTempPlot7, ...
+                'XData', timeData, ...
+                'YData', irObjectTempData7);
+            for k = 1:nTherm
+                set(thermPlot8(k), ...
+                    'XData', timeData, ...
+                    'YData', thermData8(:,k));
+            end
+            %% Create one new row
+            newRow = array2table( ...
+                [elapsedTime, ...
+                Mass4, ...
+                temperature5, ...
+                humidity5, ...
+                temperature6, ...
+                humidity6, ...
+                irAmbientTemp7, ...
+                irObjectTemp7, ...
+                therm8], ...
+                'VariableNames', varNames);
+            %% Add row to main MATLAB table
+            dataTable = [dataTable; newRow];
+            %% Save new row to CSV
+            %
+            % IMPORTANT:
+            % Only the NEW row is written.
+            % The entire CSV is not rewritten every second.
+            try
+                if needHeader
+                    % First row:
+                    % Write data AND variable names
+                    writetable(newRow, dataFile);
+                    needHeader = false;
+                else
+                    % Subsequent rows:
+                    % Append data WITHOUT writing headers again
+                    writetable(newRow, dataFile, ...
+                        'WriteMode', 'append', ...
+                        'WriteVariableNames', false);
+                end
+                disp("Saved data:");
+                disp(newRow);
+            catch ME
+                % Do NOT stop the experiment if the CSV is
+                % temporarily locked.
+                warning( ...
+                    "Could not write to CSV file. " + ...
+                    "Data remains in MATLAB memory. Error: %s", ...
+                    ME.message);
+            end
+        end
+    end
+    %% Figure
+    drawnow limitrate;
+    % Small pause so MATLAB does not run the loop unnecessarily fast
+    pause(0.01);
+end
+%% Final message
+disp("Data collection stopped.");
+disp("Number of measurements stored in MATLAB:");
+disp(height(dataTable));
+disp("CSV file:");
+disp(dataFile);
+%% Clear serial connections
+clear MB4 arduino5 arduino6 IR7 BT8;
+%% Data tip function
+function txt = dataTipText(~, event)
+% Get point location
+pos = event.Position;
+t = pos(1);
+v = pos(2);
+% Find which axis the point belongs to
+ax = ancestor(event.Target, 'axes');
+% Get axis title
+axTitle = ax.Title.String;
+% Determine what type of data is being displayed
+if contains(axTitle, "Mass")
+    txt = { ...
+        sprintf('Time: %.2f s', t), ...
+        sprintf('Mass: %.4f g', v) ...
+        };
+elseif contains(axTitle, "Thermistor")
+    % Say which thermistor the point belongs to
+    txt = { ...
+        event.Target.DisplayName, ...
+        sprintf('Time: %.2f s', t), ...
+        sprintf('Temperature: %.2f °C', v) ...
+        };
+elseif contains(axTitle, "Temperature")
+    txt = { ...
+        sprintf('Time: %.2f s', t), ...
+        sprintf('Temperature: %.2f °C', v) ...
+        };
+elseif contains(axTitle, "Humidity")
+    txt = { ...
+        sprintf('Time: %.2f s', t), ...
+        sprintf('Humidity: %.2f %%', v) ...
+        };
+else
+    txt = { ...
+        sprintf('Time: %.2f s', t), ...
+        sprintf('Value: %.2f', v) ...
+        };
+end
+end
